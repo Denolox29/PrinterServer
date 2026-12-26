@@ -35,3 +35,7 @@ Die Weboberfläche hat keine Anmeldung: den Port nicht ins Internet freigeben.
 
 GitHub baut nach jedem Push auf `main` das Image `ghcr.io/denolox29/printerserver:latest`.
 Danach in Unraid beim Container auf „Update“ klicken. Die Daten in `/data` bleiben erhalten.
+
+## Icon
+
+[Backup Icons erstellt von DinosoftLabs - Flaticon](https://www.flaticon.com/de/kostenlose-icons/backup)
