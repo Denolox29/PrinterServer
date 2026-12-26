@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Quittung · Backup Manager{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Quittung</h1>
+  <div class="row">
+    <span class="muted" id="save-state"></span>
+    <button class="btn primary" id="save-btn" disabled>Speichern</button>
+  </div>
+</div>
+
+<div class="receipt-layout">
+  <div class="stack" id="editor">
+    <section class="card">
+      <h2>Kopf</h2>
+      <div class="grid two">
+        <label class="field"><span>Titel lokales Backup</span><input type="text" data-bind="title_local"></label>
+        <label class="field"><span>Titel Remote-Backup</span><input type="text" data-bind="title_remote"></label>
+      </div>
+      <label class="switch"><input type="checkbox" data-bind="show_job_name"><span>Jobname unter dem Titel</span></label>
+    </section>
+
+    <section class="card">
+      <h2>Felder bei Erfolg</h2>
+      <p class="muted small">Haken = wird gedruckt. „Bei 0 weglassen“ blendet leere Werte und 0 aus. Reihenfolge mit ↑ ↓.</p>
+      <div class="fields" data-fields="success_fields"></div>
+    </section>
+
+    <section class="card">
+      <h2>Bei Fehler</h2>
+      <div class="grid two">
+        <label class="field"><span>Balken-Text</span><input type="text" data-bind="failure_banner" placeholder="leer = kein Balken"></label>
+        <label class="switch top"><input type="checkbox" data-bind="show_error"><span>Fehlermeldung drucken</span></label>
+      </div>
+      <div class="fields" data-fields="failure_fields"></div>
+    </section>
+
+    <section class="card">
+      <h2>Fuß &amp; Papier</h2>
+      <label class="field"><span>Fußzeile</span><textarea rows="2" data-bind="footer" placeholder="z. B. Unraid · Backup Suite"></textarea>
+        <small class="hint">Zentriert, mehrere Zeilen möglich. 42 Zeichen pro Zeile.</small></label>
+      <div class="grid three">
+        <label class="field"><span>Leerzeilen vor Schnitt</span><input type="number" min="0" max="10" data-bind="feed_lines"></label>
+        <label class="field"><span>Schnitt</span>
+          <select data-bind="cut"><option value="PART">Teilschnitt</option><option value="FULL">Vollschnitt</option></select></label>
+      </div>
+      <label class="switch"><input type="checkbox" data-bind="print_success"><span>Bon bei Erfolg drucken</span></label>
+      <label class="switch"><input type="checkbox" data-bind="print_failure"><span>Bon bei Fehler drucken</span></label>
+      <p class="muted small">Tipp: Umlaute vorher mit einem Testdruck prüfen – je nach Zeichensatz des Druckers lieber „Geloescht“ schreiben.</p>
+    </section>
+  </div>
+
+  <aside class="preview-pane">
+    <div class="tabs" role="tablist">
+      <button data-sample="local_ok" class="active">Erfolg lokal</button>
+      <button data-sample="remote_ok">Erfolg remote</button>
+      <button data-sample="failed">Fehler</button>
+    </div>
+    <div class="paper-wrap"><div class="paper" id="paper"></div></div>
+    <div class="row center">
+      <button class="btn" id="test-btn">Testdruck dieser Vorschau</button>
+    </div>
+    <p class="muted small center">Vorschau mit Beispieldaten. Der Testdruck nutzt die aktuellen (auch ungespeicherten) Einstellungen.</p>
+  </aside>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+  window.RECEIPT = {{ receipt | tojson }};
+  window.FIELD_NAMES = {
+    start: "Startzeit", end: "Endzeit", duration: "Dauer", status: "Status",
+    source: "Quelle", destination: "Ziel", files_total: "Dateien gesamt",
+    files_created: "Neue Dateien", files_deleted: "Gelöschte Dateien",
+    files_transferred: "Übertragene Dateien", total_size: "Gesamtgröße",
+    transferred_size: "Übertragene Daten"
+  };
+</script>
+<script src="/static/receipt.js"></script>
+{% endblock %}

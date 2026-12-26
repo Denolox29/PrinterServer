@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Backup Manager{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='6' y='2' width='20' height='28' rx='2' fill='%232f6fdb'/><rect x='10' y='8' width='12' height='2' fill='white'/><rect x='10' y='13' width='12' height='2' fill='white'/><rect x='10' y='18' width='8' height='2' fill='white'/></svg>">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/">
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M6 2h12a1 1 0 0 1 1 1v18l-2.5-1.5L14 21l-2-1.5L10 21l-2.5-1.5L5 21V3a1 1 0 0 1 1-1zm2 5v2h8V7H8zm0 4v2h8v-2H8zm0 4v2h5v-2H8z"/></svg>
+    Backup Manager
+  </a>
+  <nav>
+    <a href="/" class="{{ 'active' if nav == 'index' or nav == 'job' }}">Jobs</a>
+    <a href="/runs" class="{{ 'active' if nav in ('runs', 'run') }}">Verlauf</a>
+    <a href="/receipt" class="{{ 'active' if nav == 'receipt' }}">Quittung</a>
+    <a href="/settings" class="{{ 'active' if nav == 'settings' }}">Einstellungen</a>
+  </nav>
+  <span class="printer-pill" id="printer-pill" title="Druckerstatus"><span class="dot"></span><span class="label">Drucker …</span></span>
+</header>
+<main>
+  {% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
+  {% if err %}<div class="flash bad">{{ err }}</div>{% endif %}
+  {% block content %}{% endblock %}
+</main>
+<script src="/static/app.js"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

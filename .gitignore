@@ -1,0 +1,10 @@
+# Zugangsdaten und eigene Konfiguration: niemals hochladen
+backup-suite/ssh/
+backup-suite/config.sh
+backup-suite/jobs/
+backup-suite/logs/
+backup-suite/tmp/
+*.key
+
+__pycache__/
+*.egg-info/

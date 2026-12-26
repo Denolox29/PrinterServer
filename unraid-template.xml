@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>backup-manager</Name>
+  <Repository>backup-manager</Repository>
+  <Network>bridge</Network>
+  <Privileged>false</Privileged>
+  <Overview>Backup Manager: Backup-Jobs (rsync, Snapshots, Hetzner Storage Box), Zeitpläne und Bon-Drucker (Star TSP700II) mit Weboberfläche.</Overview>
+  <WebUI>http://[IP]:[PORT:8000]/</WebUI>
+  <Config Name="WebUI-Port" Target="8000" Default="8001" Mode="tcp" Type="Port" Display="always" Required="true">8001</Config>
+  <Config Name="Daten (Konfiguration, Logs, SSH-Schlüssel)" Target="/data" Default="/mnt/user/appdata/backup-manager" Mode="rw" Type="Path" Display="always" Required="true">/mnt/user/appdata/backup-manager</Config>
+  <Config Name="Quellen (nur lesen)" Target="/mnt/user" Default="/mnt/user" Mode="ro" Type="Path" Display="always" Required="true">/mnt/user</Config>
+  <Config Name="Backup-Platte" Target="/mnt/backup" Default="/mnt/backup" Mode="rw,slave" Type="Path" Display="always" Required="true">/mnt/backup</Config>
+  <Config Name="USB (Bondrucker)" Target="/dev/bus/usb" Default="/dev/bus/usb" Mode="" Type="Device" Display="always" Required="true">/dev/bus/usb</Config>
+  <Config Name="Zeitzone" Target="TZ" Default="Europe/Berlin" Mode="" Type="Variable" Display="advanced" Required="false">Europe/Berlin</Config>
+  <Config Name="Drucker" Target="PRINTER_PORT" Default="usb:0519:0002" Mode="" Type="Variable" Display="advanced" Required="false">usb:0519:0002</Config>
+</Container>

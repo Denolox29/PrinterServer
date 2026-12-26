@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge %}
+{% block title %}Lauf #{{ run.id }} · Backup Manager{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ job.name if job else run.job_id }} · {{ MODE_LABEL[run.mode] }}{% if run.dry_run %} · Dry-Run{% endif %}</h1>
+  <div class="row">
+    <span id="run-status">{{ status_badge(run) }}</span>
+    {% if run.finished is none %}
+    <form method="post" action="/runs/{{ run.id }}/stop" onsubmit="return confirm('Lauf abbrechen? Es wird ein Fehler-Bon gedruckt.')">
+      <button class="btn danger small" id="stop-btn">Abbrechen</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+<p class="muted">Lauf #{{ run.id }} · gestartet {{ run.started | dt }} · <span id="run-duration">{{ duration(run) }}</span> · Auslöser: {{ run.trigger }}</p>
+<pre class="log" id="log" data-run="{{ run.id }}" data-live="{{ '1' if run.finished is none else '0' }}">{{ log }}</pre>
+{% endblock %}

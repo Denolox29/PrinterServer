@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Einstellungen · Backup Manager{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Einstellungen</h1></div>
+
+{% if errors %}
+<div class="flash bad"><strong>Nicht gespeichert:</strong><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+{% endif %}
+
+<form method="post" action="/settings" class="stack">
+  <section class="card">
+    <h2>Storage Box (Remote-Backups)</h2>
+    <div class="grid three">
+      <label class="field"><span>Benutzer</span><input type="text" name="remote_user" value="{{ s.remote_user }}" placeholder="u123456"></label>
+      <label class="field"><span>Host</span><input type="text" name="remote_host" value="{{ s.remote_host }}" placeholder="u123456.your-storagebox.de"></label>
+      <label class="field"><span>Port</span><input type="number" name="remote_port" value="{{ s.remote_port }}"></label>
+    </div>
+    <div class="grid two">
+      <label class="field"><span>SSH-Schlüssel</span>
+        <input type="text" name="remote_key" value="{{ s.remote_key }}" class="mono" list="ssh-keys">
+        <datalist id="ssh-keys">{% for k in ssh_keys %}<option value="{{ ssh_dir }}/{{ k }}">{% endfor %}</datalist>
+        <small class="hint {{ 'bad' if not key_exists }}">
+          {% if key_exists %}Schlüssel gefunden.{% else %}Datei nicht gefunden – lege den privaten Schlüssel nach <code>{{ ssh_dir }}</code> (appdata-Ordner <code>ssh/</code>).{% endif %}
+        </small>
+      </label>
+      <label class="field"><span>Standard-Bandbreite (KB/s)</span>
+        <input type="number" min="0" name="remote_bwlimit" value="{{ s.remote_bwlimit }}">
+        <small class="hint">Jobs können das überschreiben. 0 = unbegrenzt.</small>
+      </label>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Allgemein</h2>
+    <div class="grid two">
+      <label class="field"><span>Logs aufbewahren (Tage)</span>
+        <input type="number" min="1" name="log_retention_days" value="{{ s.log_retention_days }}">
+      </label>
+      <label class="field"><span>Max. Wartezeit bei laufendem Job (Sekunden)</span>
+        <input type="number" min="0" name="lock_wait" value="{{ s.lock_wait }}">
+        <small class="hint">Läuft derselbe Job noch (z. B. lokal, während remote startet), wird so lange gewartet. Danach Fehler-Bon.</small>
+      </label>
+    </div>
+  </section>
+
+  <div class="form-actions"><button class="btn primary" type="submit">Speichern</button></div>
+</form>
+{% endblock %}

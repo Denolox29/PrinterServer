@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge %}
+{% block content %}
+<div class="page-head">
+  <h1>Jobs</h1>
+  <a class="btn primary" href="/jobs/new">+ Neuer Job</a>
+</div>
+
+{% if missing_settings %}
+<div class="flash warn">Remote-Jobs sind aktiv, aber die Storage-Box-Zugangsdaten fehlen. <a href="/settings">Zu den Einstellungen</a></div>
+{% endif %}
+
+{% if running %}
+<section class="card running">
+  <h2>Läuft gerade</h2>
+  {% for r in running %}
+  <a class="running-row" href="/runs/{{ r.id }}">
+    <span class="spinner"></span>
+    <strong>{{ r.job_id }}</strong> · {{ MODE_LABEL[r.mode] }}{% if r.dry_run %} · Dry-Run{% endif %}
+    <span class="muted">seit {{ r.started | dt }} ({{ duration(r) }})</span>
+  </a>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if not rows %}
+<section class="card empty">
+  <p>Noch keine Jobs angelegt.</p>
+  <p class="muted">Lege einen neuen Job an, oder lege deine alte backup-suite unter <code>/data/import</code> ab
+  (<code>jobs/*.conf</code>, <code>config.sh</code>, <code>ssh/</code>) und lösche <code>/data/config.json</code> – beim nächsten Start wird sie übernommen.</p>
+</section>
+{% endif %}
+
+<div class="jobs">
+{% for row in rows %}
+  {% set job = row.job %}
+  <section class="card job {{ 'disabled' if not job.enabled }}">
+    <div class="job-head">
+      <div>
+        <h2><a href="/jobs/{{ job.id }}">{{ job.name }}</a></h2>
+        <span class="muted mono">{{ job.id }}</span>
+        {% if not job.enabled %}<span class="badge none">pausiert</span>{% endif %}
+      </div>
+      <a class="btn ghost small" href="/jobs/{{ job.id }}">Bearbeiten</a>
+    </div>
+
+    <table class="modes">
+      <thead><tr><th>Art</th><th>Strecke</th><th>Zeitplan</th><th>Nächster Lauf</th><th>Letzter Lauf</th><th></th></tr></thead>
+      <tbody>
+      {% for mode, cron, last in row.modes %}
+        <tr>
+          <td data-label="Art"><span class="mode {{ mode }}">{{ MODE_LABEL[mode] }}</span></td>
+          <td data-label="Strecke" class="route mono"><span>
+            {%- if mode == 'local' %}{{ job.source }} <span class="arrow">→</span> {{ job.destination }}
+            {%- else %}{{ job.destination }} <span class="arrow">→</span> Storage Box:{{ job.remote_destination }}{% endif -%}
+          </span></td>
+          <td data-label="Zeitplan" class="mono">{{ cron or '–' }}</td>
+          <td data-label="Nächster Lauf">{% if cron and job.enabled %}{{ next_fire(cron) | dt }}{% else %}<span class="muted">manuell</span>{% endif %}</td>
+          <td data-label="Letzter Lauf">{{ status_badge(last) }} {% if last %}<span class="muted">{{ last.started | dt }}</span>{% endif %}</td>
+          <td class="actions">
+            <form method="post" action="/jobs/{{ job.id }}/run">
+              <input type="hidden" name="mode" value="{{ mode }}">
+              <button class="btn small" name="dry_run" value="0" title="Jetzt starten">▶ Start</button>
+              <button class="btn ghost small" name="dry_run" value="1" title="Testlauf ohne Änderungen">Dry-Run</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      {% if not row.modes %}
+        <tr><td colspan="6" class="muted">Weder Quelle noch Remote-Backup konfiguriert.</td></tr>
+      {% endif %}
+      </tbody>
+    </table>
+  </section>
+{% endfor %}
+</div>
+{% endblock %}

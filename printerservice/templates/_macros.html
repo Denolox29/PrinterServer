@@ -1,0 +1,39 @@
+{% macro status_badge(run) -%}
+  {%- if run -%}
+    {%- set st = run_status(run) -%}
+    <a href="/runs/{{ run.id }}" class="badge {{ st }}" title="Exit-Code {{ run.exit_code if run.exit_code is not none else '–' }}">
+      {%- if st == 'ok' %}OK{% elif st == 'failed' %}Fehler {{ run.exit_code }}{% elif st == 'running' %}läuft{% else %}abgebrochen{% endif -%}
+    </a>
+  {%- else -%}
+    <span class="badge none">noch nie</span>
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro cron_field(name, value, label) -%}
+<label class="field">
+  <span>{{ label }}</span>
+  <div class="cron">
+    <input type="text" name="{{ name }}" value="{{ value }}" placeholder="leer = kein Zeitplan" data-cron autocomplete="off" spellcheck="false">
+    <select data-cron-preset aria-label="Vorlage">
+      <option value="">Vorlage …</option>
+      <option value="0 1 * * *">Täglich 01:00</option>
+      <option value="0 2 * * 0">Wöchentlich So 02:00</option>
+      <option value="0 1 */5 * *">Alle 5 Tage 01:00</option>
+      <option value="0 3 1 * *">Monatlich am 1. 03:00</option>
+      <option value="">Kein Zeitplan</option>
+    </select>
+  </div>
+  <small class="hint" data-cron-hint>Minute Stunde Tag Monat Wochentag (0 = Sonntag)</small>
+</label>
+{%- endmacro %}
+
+{% macro path_field(name, value, label, placeholder='', hint='', browse=True) -%}
+<label class="field">
+  <span>{{ label }}</span>
+  <div class="path">
+    <input type="text" name="{{ name }}" value="{{ value }}" placeholder="{{ placeholder }}" spellcheck="false" autocomplete="off">
+    {% if browse %}<button type="button" class="btn ghost" data-browse>Durchsuchen</button>{% endif %}
+  </div>
+  {% if hint %}<small class="hint">{{ hint }}</small>{% endif %}
+</label>
+{%- endmacro %}

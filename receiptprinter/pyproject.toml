@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "receiptprinter"
+version = "0.1.0"
+description = "High-level wrapper for ESC/POS receipt printers"
+authors = [
+    {name = "Denolox29"}
+]
+requires-python = ">=3.10"
+
+dependencies = [
+    "python-escpos",
+    "Pillow"
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["receiptprinter*"]
