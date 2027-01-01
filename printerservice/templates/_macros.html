@@ -1,39 +1,82 @@
-{% macro status_badge(run) -%}
-  {%- if run -%}
-    {%- set st = run_status(run) -%}
-    <a href="/runs/{{ run.id }}" class="badge {{ st }}" title="Exit-Code {{ run.exit_code if run.exit_code is not none else '–' }}">
-      {%- if st == 'ok' %}OK{% elif st == 'failed' %}Fehler {{ run.exit_code }}{% elif st == 'running' %}läuft{% else %}abgebrochen{% endif -%}
-    </a>
-  {%- else -%}
-    <span class="badge none">noch nie</span>
-  {%- endif -%}
+{% macro icon(name) -%}
+<svg class="icon" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+  {%- if name == 'folder' %}<path d="M4 25V8h9l3 4h12v13z"/>
+  {%- elif name == 'disk' %}<path d="M7 4h18v24H7zM11 23h4"/><circle cx="16" cy="13" r="5"/><path d="M16 13h.01"/>
+  {%- else %}<path d="M9 25a6 6 0 0 1-.6-12A8 8 0 0 1 24 12.500a6.300 6.300 0 0 1-1 12.500z"/>{% endif -%}
+</svg>
+{%- endmacro %}
+
+{# Die Strecke Original -> Backup-Platte -> Storage Box. Die Linie zeigt den letzten Lauf des Schritts. #}
+{% macro route(view) -%}
+<ol class="route">
+  <li class="station">{{ icon('folder') }}<strong>{{ 'Original' if view.job.has_local else 'Ordner' }}</strong></li>
+  {% for s in view.steps %}
+  <li class="station {{ s.state }}">{{ icon('disk' if s.mode == 'local' else 'cloud') }}<strong>{{ STEP_LABEL[s.mode] }}</strong>
+    <span>{% if s.state == 'ok' %}{{ s.last.started | dt }}{% elif s.state == 'never' %}noch nie{% else %}{{ STATE_LABEL[s.state] | lower }}{% endif %}</span></li>
+  {% endfor %}
+</ol>
+{%- endmacro %}
+
+{% macro run_button(view, label='Jetzt sichern', cls='') -%}
+{% if view.running %}<a class="btn {{ cls }}" href="/runs/{{ view.running.id }}">Fortschritt ansehen</a>
+{% elif view.steps %}<form method="post" action="/jobs/{{ view.job.id }}/run"><input type="hidden" name="mode" value="all"><button class="btn {{ cls }}">{{ label }}</button></form>{% endif %}
+{%- endmacro %}
+
+{% macro problem_box(problem, run=None) -%}
+<div class="note bad"><strong>{{ problem.text }}</strong><p>{{ problem.help }}{% if run %} <a href="/runs/{{ run.id }}">Protokoll ansehen</a>{% endif %}</p></div>
+{%- endmacro %}
+
+{% macro run_list(runs, names=None) -%}
+<ul class="runs">
+  {% for r in runs %}{% set st = run_status(r) %}
+  <li class="{{ st }}"><a href="/runs/{{ r.id }}">{% if names is not none %}{{ names.get(r.job_id, r.job_id) }}{% else %}{{ STEP_LABEL[r.mode] }}{% endif %}</a>
+    <span>{% if names is not none %}{{ STEP_LABEL[r.mode] }}{% endif %}{% if r.dry_run %} (Testlauf){% endif %}</span>
+    <span class="state">{{ STATE_LABEL[st] }}</span>
+    <span>{{ r.started | dt }}</span></li>
+  {% endfor %}
+</ul>
 {%- endmacro %}
 
 {% macro cron_field(name, value, label) -%}
-<label class="field">
-  <span>{{ label }}</span>
-  <div class="cron">
-    <input type="text" name="{{ name }}" value="{{ value }}" placeholder="leer = kein Zeitplan" data-cron autocomplete="off" spellcheck="false">
-    <select data-cron-preset aria-label="Vorlage">
-      <option value="">Vorlage …</option>
-      <option value="0 1 * * *">Täglich 01:00</option>
-      <option value="0 2 * * 0">Wöchentlich So 02:00</option>
-      <option value="0 1 */5 * *">Alle 5 Tage 01:00</option>
-      <option value="0 3 1 * *">Monatlich am 1. 03:00</option>
-      <option value="">Kein Zeitplan</option>
+<fieldset class="field" data-cron-field>
+  <legend>{{ label }}</legend>
+  <div class="pick" hidden>
+    <select data-k="kind" aria-label="Häufigkeit">
+      <option value="daily">Täglich</option><option value="weekly">Wöchentlich</option>
+      <option value="interval">Alle paar Tage</option><option value="monthly">Monatlich</option>
+      <option value="">Nur manuell</option><option value="custom">Eigener Zeitplan (Cron)</option>
     </select>
+    <select data-k="weekday" aria-label="Wochentag">
+      {% for d in ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'] %}<option value="{{ loop.index0 }}">{{ d }}</option>{% endfor %}
+    </select>
+    <label data-k-wrap="every">alle <input type="number" data-k="every" min="2" max="15" value="5"> Tage</label>
+    <label data-k-wrap="day">am <input type="number" data-k="day" min="1" max="28" value="1">. des Monats</label>
+    <label data-k-wrap="time">um <input type="time" data-k="time" value="01:00"></label>
   </div>
-  <small class="hint" data-cron-hint>Minute Stunde Tag Monat Wochentag (0 = Sonntag)</small>
-</label>
+  <div data-cron-raw><input type="text" name="{{ name }}" value="{{ value }}" aria-label="Cron-Ausdruck" autocomplete="off" spellcheck="false">
+    <small class="hint">Minute, Stunde, Tag, Monat, Wochentag (0 = Sonntag). Leer = nur manuell.</small></div>
+  <small class="hint" data-cron-hint aria-live="polite"></small>
+</fieldset>
 {%- endmacro %}
 
-{% macro path_field(name, value, label, placeholder='', hint='', browse=True) -%}
-<label class="field">
-  <span>{{ label }}</span>
+{% macro path_field(name, value, label, hint='', start='', suggest='', placeholder='') -%}
+<div class="field">
+  <label for="f-{{ name }}">{{ label | safe }}</label>
   <div class="path">
-    <input type="text" name="{{ name }}" value="{{ value }}" placeholder="{{ placeholder }}" spellcheck="false" autocomplete="off">
-    {% if browse %}<button type="button" class="btn ghost" data-browse>Durchsuchen</button>{% endif %}
+    <input type="text" id="f-{{ name }}" name="{{ name }}" value="{{ value }}" placeholder="{{ placeholder }}" spellcheck="false" autocomplete="off" {% if suggest %}data-suggest="{{ suggest }}"{% endif %}>
+    {% if start %}<button type="button" class="btn quiet" data-browse="{{ start }}">Auswählen</button>{% endif %}
   </div>
   {% if hint %}<small class="hint">{{ hint }}</small>{% endif %}
-</label>
+</div>
+{%- endmacro %}
+
+{% macro error_list(errors) -%}
+{% if errors %}<div class="note bad" role="alert"><strong>Noch nicht gespeichert</strong><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+{%- endmacro %}
+
+{% macro settings_tabs(active) -%}
+<nav class="tabs" aria-label="Einstellungen">
+  <a href="/settings" {{ 'aria-current=page' if active == 'settings' }}>Allgemein</a>
+  <a href="/receipt" {{ 'aria-current=page' if active == 'receipt' }}>Bon</a>
+</nav>
 {%- endmacro %}

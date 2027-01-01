@@ -9,7 +9,7 @@ import sqlite3
 import subprocess
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 from zoneinfo import ZoneInfo
@@ -64,7 +64,9 @@ def init_db() -> None:
         )
 
 
-def start_run(job_id: str, mode: str, dry_run: bool = False, trigger: str = "manuell") -> int:
+def start_run(job_id: str, mode: str, dry_run: bool = False, trigger: str = "manuell",
+              then: Optional[str] = None) -> int:
+    """then: zweiter Modus, der nach erfolgreichem Ende startet."""
     if mode not in SCRIPTS:
         raise ValueError(f"Unbekannter Modus: {mode}")
 
@@ -110,6 +112,11 @@ def start_run(job_id: str, mode: str, dry_run: bool = False, trigger: str = "man
                 (now().isoformat(timespec="seconds"), code, run_id),
             )
         _running.pop(run_id, None)
+        if then and code == 0:
+            try:
+                start_run(job_id, then, dry_run, trigger)
+            except Exception as error:
+                print(f"Folgelauf {job_id} ({then}) nicht gestartet: {error}")
 
     threading.Thread(target=wait, daemon=True).start()
     return run_id
@@ -182,7 +189,7 @@ def run_status(run: sqlite3.Row) -> str:
         return "running"
     if run["exit_code"] == 0:
         return "ok"
-    if run["exit_code"] == -1:
+    if run["exit_code"] in (-1, -signal.SIGTERM, 128 + signal.SIGTERM):
         return "interrupted"
     return "failed"
 
@@ -210,25 +217,39 @@ def _schedule_items():
             yield job.id, "remote", job.remote_cron
 
 
+def missed(expr: str, last_run: Optional[sqlite3.Row], current: datetime) -> bool:
+    """War seit dem letzten Lauf ein Termin fällig? Nie gelaufene Jobs zählen nicht."""
+    if last_run is None:
+        return False
+    return next_fire(expr, datetime.fromisoformat(last_run["started"])) <= current
+
+
 def _scheduler_loop() -> None:
-    planned: dict[tuple, datetime] = {}
+    planned: dict[tuple, tuple[datetime, str]] = {}  # -> (fällig, Auslöser)
+    startup = True
     while True:
         try:
             current = now()
             active = set()
+            last = last_runs() if startup else {}
             for job_id, mode, expr in _schedule_items():
                 key = (job_id, mode, expr)
                 active.add(key)
-                due = planned.get(key)
+                due, trigger = planned.get(key, (None, ""))
                 if due is None:
-                    planned[key] = next_fire(expr, current)
+                    if missed(expr, last.get((job_id, mode)), current):
+                        # Kurz warten, bis Platten und Druck-API bereit sind
+                        planned[key] = (current + timedelta(minutes=2), "nachgeholt")
+                    else:
+                        planned[key] = (next_fire(expr, current), "zeitplan")
                 elif current >= due:
-                    print(f"[Zeitplan] Starte {job_id} ({mode})")
+                    print(f"[Zeitplan] Starte {job_id} ({mode}, {trigger})")
                     try:
-                        start_run(job_id, mode, trigger="zeitplan")
+                        start_run(job_id, mode, trigger=trigger)
                     except Exception as error:  # Lauf darf den Planer nie stoppen
                         print(f"[Zeitplan] Fehler beim Start von {job_id}: {error}")
-                    planned[key] = next_fire(expr, current)
+                    planned[key] = (next_fire(expr, current), "zeitplan")
+            startup = False
             for key in list(planned):
                 if key not in active:
                     del planned[key]

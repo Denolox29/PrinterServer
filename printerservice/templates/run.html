@@ -1,18 +1,28 @@
 {% extends "base.html" %}
-{% from "_macros.html" import status_badge %}
-{% block title %}Lauf #{{ run.id }} · Backup Manager{% endblock %}
+{% from "_macros.html" import problem_box %}
+{% set st = run_status(run) %}
+{% set name = job.name if job else run.job_id %}
+{% block title %}{{ name }}: {{ STATE_LABEL[st] }} – Backup Manager{% endblock %}
 {% block content %}
-<div class="page-head">
-  <h1>{{ job.name if job else run.job_id }} · {{ MODE_LABEL[run.mode] }}{% if run.dry_run %} · Dry-Run{% endif %}</h1>
-  <div class="row">
-    <span id="run-status">{{ status_badge(run) }}</span>
-    {% if run.finished is none %}
-    <form method="post" action="/runs/{{ run.id }}/stop" onsubmit="return confirm('Lauf abbrechen? Es wird ein Fehler-Bon gedruckt.')">
-      <button class="btn danger small" id="stop-btn">Abbrechen</button>
-    </form>
-    {% endif %}
+<a class="back" href="{{ '/jobs/' ~ job.id if job else '/runs' }}">{{ name if job else 'Verlauf' }}</a>
+<div class="page-head {{ st }}">
+  <div>
+    <h1>{{ 'Testlauf: ' if run.dry_run }}{{ STATE_LABEL[st] }}</h1>
+    <p class="lead">{{ name }}, {{ 'Kopie auf die Backup-Platte' if run.mode == 'local' else 'Upload in die Storage Box' }}</p>
   </div>
+  {% if st == 'running' %}
+  <form method="post" action="/runs/{{ run.id }}/stop" data-confirm="Diesen Lauf abbrechen?"><button class="btn bad">Abbrechen</button></form>
+  {% endif %}
 </div>
-<p class="muted">Lauf #{{ run.id }} · gestartet {{ run.started | dt }} · <span id="run-duration">{{ duration(run) }}</span> · Auslöser: {{ run.trigger }}</p>
-<pre class="log" id="log" data-run="{{ run.id }}" data-live="{{ '1' if run.finished is none else '0' }}">{{ log }}</pre>
+{% if problem %}{{ problem_box(problem) }}{% endif %}
+{% if run.dry_run and st == 'ok' %}<div class="note ok">Es wurde nichts verändert. Die Zahlen zeigen, was ein echter Lauf tun würde.</div>{% endif %}
+<dl>
+  <div><dt>Gestartet</dt><dd>{{ run.started | dt }}{{ {'manuell': ', von Hand', 'zeitplan': ', nach Zeitplan', 'nachgeholt': ', verpasster Lauf nachgeholt'}.get(run.trigger, '') }}</dd></div>
+  <div><dt>Dauer</dt><dd id="run-duration">{{ duration(run) }}</dd></div>
+  {% for label, value in stats.items() %}<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}
+</dl>
+<details {{ 'open' if st == 'running' }}>
+  <summary>Protokoll</summary>
+  <pre class="log" id="log" tabindex="0" data-run="{{ run.id }}" data-running="{{ '1' if st == 'running' else '0' }}">{{ log }}</pre>
+</details>
 {% endblock %}

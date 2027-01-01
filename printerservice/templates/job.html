@@ -1,102 +1,45 @@
 {% extends "base.html" %}
-{% from "_macros.html" import cron_field, path_field, status_badge %}
-{% block title %}{{ values.name or 'Neuer Job' }} · Backup Manager{% endblock %}
+{% from "_macros.html" import problem_box, route, run_button, run_list %}
+{% set job = view.job %}
+{% block title %}{{ job.name }} – Backup Manager{% endblock %}
 {% block content %}
-<div class="page-head">
-  <h1>{{ values.name if original_id else 'Neuer Job' }}</h1>
-  <a class="btn ghost" href="/">Zurück</a>
+<a class="back" href="/">Alle Backups</a>
+<div class="page-head" {{ 'data-live' if view.running }}>
+  <h1>{{ job.name }}{% if not job.enabled %} <span class="tag">Pausiert</span>{% endif %}</h1>
+  <div class="row">
+    <a class="btn quiet" href="/jobs/{{ job.id }}/edit">Bearbeiten</a>
+    {{ run_button(view, cls='primary') }}
+  </div>
 </div>
 
-{% if errors %}
-<div class="flash bad"><strong>Nicht gespeichert:</strong><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
-{% endif %}
+<div class="sheet pad">{{ route(view) }}</div>
 
-<form method="post" action="/jobs/save" class="stack">
-  <input type="hidden" name="original_id" value="{{ original_id }}">
-
-  <section class="card">
-    <h2>Allgemein</h2>
-    <div class="grid two">
-      <label class="field"><span>Name</span>
-        <input type="text" name="name" value="{{ values.name }}" required placeholder="z. B. Nextcloud" data-name-source>
-        <small class="hint">Steht so auf dem Bon.</small>
-      </label>
-      <label class="field"><span>ID</span>
-        <input type="text" name="id" value="{{ values.id }}" required pattern="[a-z0-9_]{1,40}" placeholder="nextcloud" class="mono" data-id-target {{ 'data-touched' if original_id }}>
-        <small class="hint">Kleinbuchstaben, Ziffern, _ – für Logs und Lock-Datei.</small>
-      </label>
-    </div>
-    <label class="switch"><input type="checkbox" name="enabled" {{ 'checked' if values.enabled }}><span>Zeitpläne aktiv</span></label>
-  </section>
-
-  <section class="card">
-    <h2>Lokales Backup <span class="muted small">rsync-Spiegel mit Snapshots</span></h2>
-    {{ path_field('source', values.source, 'Quelle', '/mnt/user/Cloud/', 'Leer lassen für reine Remote-Jobs (z. B. DB-Dumps, die woanders erzeugt werden). Mit / am Ende wird der Inhalt kopiert.') }}
-    {{ path_field('destination', values.destination, 'Ziel (lokaler Spiegel)', '/mnt/backup/nextcloud_backup/Cloud', 'Wird mit --delete gespiegelt. Bei Remote-Jobs ist das die Quelle für die Storage Box.') }}
-    <div class="grid two">
-      {{ path_field('snapshot_dir', values.snapshot_dir, 'Snapshot-Ordner', '/mnt/backup/nextcloud_backup/snapshots', 'Hardlink-Kopie nach jedem Lauf. Eigener Ordner pro Job!') }}
-      <label class="field"><span>Snapshots behalten</span>
-        <input type="number" min="1" max="365" name="keep_snapshots" value="{{ values.keep_snapshots }}">
-        <small class="hint">Ältere werden gelöscht.</small>
-      </label>
-    </div>
-    <label class="field"><span>Ausschlüsse</span>
-      <textarea name="excludes" rows="4" class="mono" placeholder="**/*Trash*/&#10;**/thumbs*/" spellcheck="false">{{ values.excludes }}</textarea>
-      <small class="hint">Ein rsync-Muster pro Zeile.</small>
-    </label>
-    {{ cron_field('local_cron', values.local_cron, 'Zeitplan lokal') }}
-  </section>
-
-  <section class="card">
-    <h2>Remote-Backup <span class="muted small">Storage Box ({{ settings.remote_user or '?' }}@{{ settings.remote_host or '?' }})</span></h2>
-    <label class="switch"><input type="checkbox" name="remote_enabled" {{ 'checked' if values.remote_enabled }} data-toggle="#remote-fields"><span>Ziel zusätzlich auf die Storage Box spiegeln</span></label>
-    <div id="remote-fields">
-      {{ path_field('remote_destination', values.remote_destination, 'Remote-Ziel', '/home/unraid_hdd/nextcloud_backup', 'Pfad auf der Storage Box.', browse=False) }}
-      <div class="grid two">
-        <label class="field"><span>Bandbreite (KB/s)</span>
-          <input type="number" min="0" name="remote_bwlimit" value="{{ values.remote_bwlimit }}" placeholder="Standard: {{ settings.remote_bwlimit }}">
-          <small class="hint">Leer = Standard aus den Einstellungen, 0 = unbegrenzt.</small>
-        </label>
-        {{ cron_field('remote_cron', values.remote_cron, 'Zeitplan remote') }}
-      </div>
-    </div>
-  </section>
-
-  <div class="form-actions">
-    <button class="btn primary" type="submit">Speichern</button>
-    <a class="btn ghost" href="/">Abbrechen</a>
-  </div>
-</form>
-
-{% if original_id %}
-<section class="card">
-  <h2>Letzte Läufe</h2>
-  {% if runs %}
-  <table class="list">
-    <tbody>
-    {% for r in runs %}
-      <tr><td>{{ status_badge(r) }}</td><td>{{ MODE_LABEL[r.mode] }}{% if r.dry_run %} · Dry-Run{% endif %}</td><td>{{ r.started | dt }}</td><td>{{ duration(r) }}</td><td class="muted">{{ r.trigger }}</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  {% else %}<p class="muted">Noch keine Läufe.</p>{% endif %}
-</section>
-
-<form method="post" action="/jobs/{{ original_id }}/delete" class="danger-zone"
-      onsubmit="return confirm('Job „{{ values.name }}“ wirklich löschen? Die Backups auf der Platte bleiben erhalten.')">
-  <button class="btn danger" type="submit">Job löschen</button>
-  <span class="muted">Entfernt nur die Konfiguration, keine Backup-Daten.</span>
-</form>
-{% endif %}
-
-<dialog id="browser">
-  <form method="dialog" class="browser">
-    <header><strong>Ordner wählen</strong><span class="mono" data-browser-path></span></header>
-    <ul data-browser-list></ul>
-    <footer>
-      <button class="btn ghost" value="cancel">Abbrechen</button>
-      <button class="btn primary" value="ok" data-browser-choose>Diesen Ordner wählen</button>
-    </footer>
+{% for s in view.steps %}
+<section class="step">
+  <h2>{{ 'Kopie auf der Backup-Platte' if s.mode == 'local' else 'Kopie in der Storage Box' }}</h2>
+  {% if s.problem %}{{ problem_box(s.problem, s.last) }}{% endif %}
+  <dl>
+    <div><dt>Zeitplan</dt><dd>{{ s.cron | cron }}{% if s.next %}, nächstes Mal {{ s.next | dt }}{% endif %}</dd></div>
+    <div><dt>Von</dt><dd class="mono">{{ job.source if s.mode == 'local' else job.destination }}</dd></div>
+    <div><dt>Nach</dt><dd class="mono">{{ job.destination if s.mode == 'local' else job.remote_destination }}</dd></div>
+    {% if s.mode == 'remote' and job.remote_keep %}<div><dt>Umfang</dt><dd>{{ 'Nur das neueste Archiv' if job.remote_keep == 1 else 'Nur die ' ~ job.remote_keep ~ ' neuesten Archive' }}</dd></div>{% endif %}
+    {% if s.mode == 'local' %}<div><dt>Ältere Versionen</dt><dd>Die letzten {{ job.keep_snapshots }} in <span class="mono">{{ job.snapshot_dir }}</span></dd></div>{% endif %}
+  </dl>
+  {% if not view.running %}
+  <form method="post" action="/jobs/{{ job.id }}/run" class="row">
+    <input type="hidden" name="mode" value="{{ s.mode }}">
+    {% if view.steps | length > 1 %}<button class="btn quiet" name="dry_run" value="0">Nur diesen Schritt starten</button>{% endif %}
+    <button class="btn quiet" name="dry_run" value="1">Testlauf</button>
+    {% if loop.first %}<small class="hint">Der Testlauf zeigt, was kopiert würde, und ändert nichts.</small>{% endif %}
   </form>
-</dialog>
+  {% endif %}
+</section>
+{% endfor %}
+
+<section class="step">
+  <h2>Letzte Läufe</h2>
+  {% if runs %}<div class="sheet">{{ run_list(runs) }}</div>
+  <p><a href="/runs?job={{ job.id }}">Alle Läufe ansehen</a></p>
+  {% else %}<p class="soft">Dieses Backup ist noch nie gelaufen. Starte es mit „Jetzt sichern“ oder warte auf den Zeitplan.</p>{% endif %}
+</section>
 {% endblock %}

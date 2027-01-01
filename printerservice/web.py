@@ -1,5 +1,6 @@
-"""Weboberfläche: Übersicht, Jobs, Zeitpläne, Einstellungen, Quittungen, Verlauf."""
+"""Weboberfläche: Übersicht, Backups, Verlauf, Einstellungen, Bon."""
 
+import re
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -51,10 +52,85 @@ def _duration(run) -> str:
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
+STEP_LABEL = {"local": "Backup-Platte", "remote": "Storage Box"}
+STATE_LABEL = {"ok": "Erfolgreich", "failed": "Fehlgeschlagen", "running": "Läuft gerade",
+               "interrupted": "Abgebrochen", "never": "Noch nie gelaufen"}
+WEEKDAYS = ["Sonntags", "Montags", "Dienstags", "Mittwochs", "Donnerstags", "Freitags", "Samstags", "Sonntags"]
+
+
+def _describe_cron(expr: str) -> str:
+    if not expr:
+        return "Nur manuell"
+    match = re.fullmatch(r"(\d+) (\d+) (\*|\*/\d+|\d+) \* (\*|[0-7])", expr)
+    if match:
+        minute, hour, day, weekday = match.groups()
+        at = f"um {int(hour):02d}:{int(minute):02d}"
+        if day == "*":
+            return f"Täglich {at}" if weekday == "*" else f"{WEEKDAYS[int(weekday)]} {at}"
+        if weekday == "*":
+            return f"Alle {day[2:]} Tage {at}" if day.startswith("*/") else f"Am {day}. jedes Monats {at}"
+    return "Nach eigenem Zeitplan"
+
+
+# Meldung aus dem Backup-Skript -> was man tun kann
+HELP = {
+    "enthält keine Dateien": "Zum Schutz wurde nichts gelöscht. Prüfe, ob das Share eingehängt ist und der Ordner stimmt.",
+    "nicht gefunden": "Prüfe, ob der Ordner noch existiert und im Docker-Template freigegeben ist.",
+    "nicht eingehängt": "Prüfe in Unraid, ob die Backup-Platte angeschlossen und eingehängt ist, und starte das Backup dann neu.",
+    "SSH-Verbindung": "Prüfe unter „Einstellungen“ die Zugangsdaten und den SSH-Schlüssel der Storage Box.",
+    "läuft noch": "Warte, bis der andere Lauf fertig ist, und starte das Backup dann neu.",
+}
+
+
+def _problem(run) -> dict | None:
+    state = runner.run_status(run)
+    if state == "interrupted":
+        return {"text": "Der Lauf wurde abgebrochen, bevor er fertig war.", "help": "Starte das Backup einfach neu."}
+    if state != "failed":
+        return None
+    found = re.findall(r"FEHLER: (.+)", runner.read_log(run))
+    text = found[-1] if found else f"Unerwarteter Fehler (Code {run['exit_code']})"
+    return {"text": text, "help": next((h for k, h in HELP.items() if k in text), "Mehr dazu steht im Protokoll des Laufs.")}
+
+
+def _job_view(job: store.Job, last: dict) -> dict:
+    """Ein Backup mit seinen Schritten, wie es Übersicht und Detailseite zeigen."""
+    steps = []
+    for mode, active, cron in (("local", job.has_local, job.local_cron),
+                               ("remote", job.remote_enabled, job.remote_cron)):
+        if active:
+            run = last.get((job.id, mode))
+            steps.append({
+                "mode": mode, "cron": cron, "last": run,
+                "state": runner.run_status(run) if run else "never",
+                "next": runner.next_fire(cron) if cron and job.enabled else None,
+                "problem": _problem(run) if run else None,
+            })
+    return {"job": job, "steps": steps, "running": next((s["last"] for s in steps if s["state"] == "running"), None)}
+
+
+def _headline(views: list[dict]) -> tuple[str, str]:
+    """(Zustand, Satz) für die Übersicht. Pausierte Backups zählen nicht mit."""
+    views = [v for v in views if v["job"].enabled]
+    states = [{s["state"] for s in v["steps"]} for v in views]
+    bad = sum(bool(s & {"failed", "interrupted"}) for s in states)
+    if bad:
+        return "failed", "Ein Backup ist nicht durchgelaufen" if bad == 1 else f"{bad} Backups sind nicht durchgelaufen"
+    if any("running" in s for s in states):
+        return "running", "Gerade wird gesichert"
+    never = sum("never" in s for s in states)
+    if never:
+        return "never", "Ein Backup ist noch nicht vollständig gelaufen" if never == 1 \
+            else f"{never} Backups sind noch nicht vollständig gelaufen"
+    return ("ok", "Alle Backups waren erfolgreich") if views else ("never", "Alle Backups sind pausiert")
+
+
 templates.env.filters["dt"] = _fmt_dt
+templates.env.filters["cron"] = _describe_cron
 templates.env.globals["run_status"] = runner.run_status
 templates.env.globals["duration"] = _duration
-templates.env.globals["MODE_LABEL"] = {"local": "Lokal", "remote": "Remote"}
+templates.env.globals["STEP_LABEL"] = STEP_LABEL
+templates.env.globals["STATE_LABEL"] = STATE_LABEL
 
 
 def _render(request: Request, name: str, **context) -> HTMLResponse:
@@ -90,19 +166,14 @@ def _errors(error: ValidationError) -> list[str]:
 def index(request: Request):
     config = store.load_config()
     last = runner.last_runs()
-    rows = []
-    for job in config.jobs:
-        entry = {"job": job, "modes": []}
-        if job.has_local:
-            entry["modes"].append(("local", job.local_cron, last.get((job.id, "local"))))
-        if job.remote_enabled:
-            entry["modes"].append(("remote", job.remote_cron, last.get((job.id, "remote"))))
-        rows.append(entry)
+    views = [_job_view(job, last) for job in config.jobs]
+    upcoming = [(s["next"], v["job"].name) for v in views for s in v["steps"] if s["next"]]
     return _render(
         request, "index.html",
-        rows=rows,
-        running=runner.running_runs(),
-        next_fire=lambda expr: runner.next_fire(expr) if expr else None,
+        views=views,
+        headline=_headline(views),
+        upcoming=min(upcoming, default=None),
+        conflicts=[c for c in (store.snapshot_conflict(j, config.jobs) for j in config.jobs) if c],
         missing_settings=not config.settings.remote_host and any(j.remote_enabled for j in config.jobs),
     )
 
@@ -117,12 +188,13 @@ def api_printer():
 def _job_form_values(job: store.Job | None) -> dict:
     if job is None:
         return {
-            "id": "", "name": "", "enabled": True, "source": "", "destination": "",
-            "snapshot_dir": "", "keep_snapshots": 4, "excludes": "", "local_cron": "",
-            "remote_enabled": False, "remote_destination": "", "remote_bwlimit": "",
-            "remote_cron": "",
+            "kind": "local", "id": "", "name": "", "enabled": True, "source": "", "destination": "",
+            "snapshot_dir": "", "keep_snapshots": 4, "excludes": "", "local_cron": "0 1 * * *",
+            "remote_enabled": False, "remote_destination": "", "remote_bwlimit": "", "remote_keep": 0,
+            "remote_cron": "0 3 * * *",
         }
     values = job.model_dump()
+    values["kind"] = "local" if job.has_local else "remote"
     values["excludes"] = "\n".join(job.excludes)
     values["remote_bwlimit"] = "" if job.remote_bwlimit is None else job.remote_bwlimit
     return values
@@ -130,17 +202,26 @@ def _job_form_values(job: store.Job | None) -> dict:
 
 @router.get("/jobs/new", response_class=HTMLResponse)
 def job_new(request: Request):
-    return _render(request, "job.html", values=_job_form_values(None), original_id="", errors=[],
+    return _render(request, "job_edit.html", values=_job_form_values(None), original_id="", errors=[],
                    settings=store.load_config().settings)
 
 
 @router.get("/jobs/{job_id}", response_class=HTMLResponse)
-def job_edit(request: Request, job_id: str):
+def job_detail(request: Request, job_id: str):
     job = store.load_config().job(job_id)
     if job is None:
-        raise HTTPException(404, "Job nicht gefunden")
-    return _render(request, "job.html", values=_job_form_values(job), original_id=job_id, errors=[],
-                   settings=store.load_config().settings, runs=runner.list_runs(job_id, 10))
+        raise HTTPException(404, "Backup nicht gefunden")
+    return _render(request, "job.html", view=_job_view(job, runner.last_runs()), runs=runner.list_runs(job_id, 5))
+
+
+@router.get("/jobs/{job_id}/edit", response_class=HTMLResponse)
+def job_edit(request: Request, job_id: str):
+    config = store.load_config()
+    job = config.job(job_id)
+    if job is None:
+        raise HTTPException(404, "Backup nicht gefunden")
+    return _render(request, "job_edit.html", values=_job_form_values(job), original_id=job_id, errors=[],
+                   settings=config.settings)
 
 
 @router.post("/jobs/save", response_class=HTMLResponse)
@@ -148,6 +229,7 @@ async def job_save(request: Request):
     form = await request.form()
     original_id = str(form.get("original_id", ""))
     values = {
+        "kind": "remote" if form.get("kind") == "remote" else "local",
         "id": str(form.get("id", "")).strip(),
         "name": str(form.get("name", "")),
         "enabled": form.get("enabled") == "on",
@@ -160,25 +242,38 @@ async def job_save(request: Request):
         "remote_enabled": form.get("remote_enabled") == "on",
         "remote_destination": str(form.get("remote_destination", "")).strip(),
         "remote_bwlimit": str(form.get("remote_bwlimit", "")).strip(),
+        "remote_keep": str(form.get("remote_keep", "0")).strip() or "0",
         "remote_cron": str(form.get("remote_cron", "")),
     }
+    # Im Formular ausgeblendete Felder dürfen keine unsichtbaren Fehler auslösen
+    if values["kind"] == "remote":
+        values.update(source="", local_cron="", remote_enabled=True)
+    if not values["remote_enabled"]:
+        values["remote_cron"] = ""
 
     config = store.load_config()
     errors: list[str] = []
     try:
+        if values["kind"] == "local" and not values["source"]:
+            raise ValueError("Wähle den Ordner, der gesichert werden soll")
         job = store.Job(**{
             **values,
             "excludes": values["excludes"].splitlines(),
             "remote_bwlimit": values["remote_bwlimit"] or None,
         })
         if job.id != original_id and config.job(job.id):
-            raise ValueError(f"Es gibt bereits einen Job mit der ID '{job.id}'")
+            raise ValueError(f"Es gibt bereits ein Backup mit der Kennung '{job.id}'")
         jobs = [j for j in config.jobs if j.id != original_id] if original_id else list(config.jobs)
         if original_id:
             index = next((i for i, j in enumerate(config.jobs) if j.id == original_id), len(jobs))
             jobs.insert(index, job)
         else:
             jobs.append(job)
+        # Beide Richtungen: der geänderte Job kann auch einen anderen stören
+        for j in jobs:
+            conflict = store.snapshot_conflict(j, jobs if j is job else [job])
+            if conflict:
+                raise ValueError(conflict)
         config.jobs = jobs
         store.save_config(config)
     except ValidationError as error:
@@ -187,13 +282,13 @@ async def job_save(request: Request):
         errors = [str(error)]
 
     if errors:
-        return _render(request, "job.html", values=values, original_id=original_id, errors=errors,
+        return _render(request, "job_edit.html", values=values, original_id=original_id, errors=errors,
                        settings=config.settings)
 
-    msg = f"Job „{job.name}“ gespeichert."
+    msg = f"„{job.name}“ gespeichert."
     if job.source and not Path(job.source).exists():
-        msg += f" Achtung: Quelle {job.source} existiert im Container nicht – ist der Pfad im Docker-Template gemappt?"
-    return _redirect("/", msg=msg)
+        msg += f" Achtung: {job.source} wurde nicht gefunden. Prüfe, ob der Ordner im Docker-Template freigegeben ist."
+    return _redirect(f"/jobs/{job.id}", msg=msg)
 
 
 @router.post("/jobs/{job_id}/delete")
@@ -201,16 +296,21 @@ def job_delete(job_id: str):
     config = store.load_config()
     config.jobs = [j for j in config.jobs if j.id != job_id]
     store.save_config(config)
-    return _redirect("/", msg=f"Job {job_id} gelöscht. Backups und Snapshots auf der Platte bleiben erhalten.")
+    return _redirect("/", msg="Backup gelöscht. Bereits gesicherte Dateien bleiben erhalten.")
 
 
 @router.post("/jobs/{job_id}/run")
 def job_run(job_id: str, mode: str = Form(...), dry_run: str = Form("0")):
+    then = None
+    job = store.load_config().job(job_id)
+    if mode == "all" and job:
+        mode = "local" if job.has_local else "remote"
+        then = "remote" if job.has_local and job.remote_enabled else None
     try:
-        run_id = runner.start_run(job_id, mode, dry_run=dry_run == "1")
+        run_id = runner.start_run(job_id, mode, dry_run=dry_run == "1", then=then)
     except ValueError as error:
         return _redirect("/", err=str(error))
-    return _redirect(f"/runs/{run_id}")
+    return _redirect(f"/runs/{run_id}" if dry_run == "1" else f"/jobs/{job_id}")
 
 
 # ---------------------------------------------------------- Verlauf
@@ -228,7 +328,13 @@ def run_detail(request: Request, run_id: int):
     if run is None:
         raise HTTPException(404, "Lauf nicht gefunden")
     job = store.load_config().job(run["job_id"])
-    return _render(request, "run.html", run=run, job=job, log=runner.read_log(run))
+    log = runner.read_log(run)
+    # Kennzahlen, die das Skript am Ende ins Log schreibt
+    stats = {label: found[-1] for label, key in (
+        ("Dateien kopiert", "Übertragen"), ("Davon neu", "Neu"), ("Dateien gelöscht", "Gelöscht"),
+        ("Datenmenge kopiert", "Kopiert"), ("Gesamtgröße", "Gesamt"),
+    ) if (found := re.findall(rf"^\[[^\]]+\] {key} *: ([^(\n]+)", log, re.M))}
+    return _render(request, "run.html", run=run, job=job, log=log, stats=stats, problem=_problem(run))
 
 
 @router.get("/api/runs/{run_id}")
@@ -247,8 +353,8 @@ def api_run(run_id: int):
 @router.post("/runs/{run_id}/stop")
 def run_stop(run_id: int):
     if runner.stop_run(run_id):
-        return _redirect(f"/runs/{run_id}", msg="Lauf wird abgebrochen …")
-    return _redirect(f"/runs/{run_id}", err="Lauf läuft nicht mehr.")
+        return _redirect(f"/runs/{run_id}", msg="Der Lauf wird abgebrochen.")
+    return _redirect(f"/runs/{run_id}", err="Der Lauf ist schon beendet.")
 
 
 # ------------------------------------------------------ Einstellungen
@@ -280,6 +386,8 @@ def api_dirs(path: str = "/mnt"):
     target = Path(path or "/mnt").resolve()
     if not any(target == Path(r) or Path(r) in target.parents for r in BROWSE_ROOTS):
         target = Path("/mnt")
+    while not target.is_dir():  # z. B. vorgeschlagener, noch nicht angelegter Ordner
+        target = target.parent
     try:
         dirs = sorted(p.name for p in target.iterdir() if p.is_dir() and not p.name.startswith("."))
     except OSError as error:

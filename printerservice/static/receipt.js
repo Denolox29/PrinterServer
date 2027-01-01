@@ -32,13 +32,13 @@
       const row = document.createElement("div");
       row.className = "field-row" + (f.enabled ? "" : " off");
       row.innerHTML = `
-        <input type="checkbox" class="en" ${f.enabled ? "checked" : ""} title="Drucken">
+        <input type="checkbox" class="en" ${f.enabled ? "checked" : ""} aria-label="Drucken">
         <span class="fname">${window.FIELD_NAMES[f.key] || f.key}</span>
         <input type="text" class="lbl" value="" maxlength="30" aria-label="Beschriftung">
-        <label class="hide" title="Weglassen, wenn leer oder 0"><input type="checkbox" ${f.hide_if_empty ? "checked" : ""}> bei 0 weglassen</label>
+        <label class="hide" title="Weglassen, wenn der Wert leer oder 0 ist"><input type="checkbox" ${f.hide_if_empty ? "checked" : ""}> nur wenn nicht 0</label>
         <span class="move">
-          <button type="button" class="btn ghost tiny up" ${i === 0 ? "disabled" : ""} aria-label="Nach oben">↑</button>
-          <button type="button" class="btn ghost tiny down" ${i === list.length - 1 ? "disabled" : ""} aria-label="Nach unten">↓</button>
+          <button type="button" class="btn quiet up" ${i === 0 ? "disabled" : ""} aria-label="Nach oben">↑</button>
+          <button type="button" class="btn quiet down" ${i === list.length - 1 ? "disabled" : ""} aria-label="Nach unten">↓</button>
         </span>`;
       const lbl = row.querySelector(".lbl");
       lbl.value = f.label;
@@ -89,7 +89,7 @@
   function changed() { dirty(); clearTimeout(timer); timer = setTimeout(refresh, 200); }
 
   document.querySelectorAll("[data-sample]").forEach(btn => btn.addEventListener("click", () => {
-    document.querySelectorAll("[data-sample]").forEach(b => b.classList.toggle("active", b === btn));
+    document.querySelectorAll("[data-sample]").forEach(b => b.setAttribute("aria-pressed", b === btn));
     sample = btn.dataset.sample;
     refresh();
   }));
@@ -101,7 +101,7 @@
       body: JSON.stringify({ receipt: state })
     }).then(r => r.json()).then(d => {
       if (d.error) { saveState.textContent = d.error.join(", "); saveBtn.disabled = false; return; }
-      location.href = "/receipt?msg=" + encodeURIComponent("Quittung gespeichert.");
+      location.href = "/receipt?msg=" + encodeURIComponent("Bon gespeichert.");
     });
   });
 
@@ -115,7 +115,7 @@
       body: JSON.stringify({ receipt: state, sample })
     }).then(async r => {
       const d = await r.json();
-      testBtn.textContent = r.ok ? "Gedruckt ✓" : (d.detail || "Fehler");
+      testBtn.textContent = r.ok ? "Gedruckt" : (d.detail || "Fehler");
     }).catch(() => { testBtn.textContent = "Fehler"; })
       .finally(() => setTimeout(() => { testBtn.textContent = old; testBtn.disabled = false; }, 2500));
   });

@@ -71,6 +71,9 @@ init_job() {
 }
 
 run_backup() {
+    require_files "$SOURCE" "Quelle"
+    require_disk "$DESTINATION" "Ziel"
+    require_disk "$SNAPSHOT_DIR" "Ordner für ältere Versionen"
     prepare_backup
     log "========================================"
     log "Backup Suite"
@@ -85,6 +88,10 @@ run_backup() {
 
     RSYNC_EXIT=0
     run_rsync || RSYNC_EXIT=$?
+    if [ "$RSYNC_EXIT" -eq 24 ]; then
+        log "Hinweis: Einige Dateien wurden während des Laufs gelöscht (rsync 24)."
+        RSYNC_EXIT=0
+    fi
     if [ "$RSYNC_EXIT" -ne 0 ]; then
         fail "rsync Fehler (Exit-Code: $RSYNC_EXIT)" "$RSYNC_EXIT"
     fi
@@ -98,6 +105,7 @@ run_backup() {
 }
 
 run_remote_backup() {
+    require_files "$DESTINATION" "Lokaler Spiegel"
     log "========================================"
     log "Backup Suite"
     log "Remote Backup"
@@ -122,6 +130,10 @@ run_remote_backup() {
     fi
     if [ "$DRY_RUN" = true ]; then
         REMOTE_ARGS+=(--dry-run)
+    fi
+
+    if [ "${REMOTE_KEEP:-0}" -gt 0 ]; then
+        only_newest "$REMOTE_KEEP"
     fi
 
     log "Prüfe SSH-Verbindung..."
@@ -150,6 +162,10 @@ run_remote_backup() {
         "$REMOTE_USER@$REMOTE_HOST:$REMOTE_DESTINATION/" \
         | tee "$RSYNC_LOG" | tee -a "$LOG_FILE" \
         || REMOTE_EXIT=$?
+    if [ "$REMOTE_EXIT" -eq 24 ]; then
+        log "Hinweis: Einige Dateien wurden während des Laufs gelöscht (rsync 24)."
+        REMOTE_EXIT=0
+    fi
     if [ "$REMOTE_EXIT" -ne 0 ]; then
         fail "Externes Backup fehlgeschlagen (Exit-Code: $REMOTE_EXIT)" "$REMOTE_EXIT"
     fi
@@ -158,6 +174,23 @@ run_remote_backup() {
     log "Externes Backup erfolgreich."
     log_stats
     finish_backup
+}
+
+# Nur die $1 neuesten Einträge des Ordners hochladen, ältere verschwinden
+# auch auf der Storage Box. Lokal wird nichts gelöscht.
+only_newest() {
+    local newest name
+    mapfile -t newest < <(find "$DESTINATION/" -mindepth 1 -maxdepth 1 -printf '%T@ %f\n' \
+        | sort -rn | head -n "$1" | cut -d' ' -f2-)
+    if [ "${#newest[@]}" -eq 0 ]; then
+        fail "Ordner nicht lesbar: $DESTINATION"
+    fi
+    for name in "${newest[@]}"; do
+        log "Auswahl    : $name"
+        # rsync wertet \ nur in Mustern mit Platzhaltern als Escape
+        REMOTE_ARGS+=(--include="/$(sed '/[[*?]/s/[[*?\\]/\\&/g' <<< "$name")")
+    done
+    REMOTE_ARGS+=(--exclude='/*' --delete-excluded)
 }
 
 run_rsync() {
@@ -170,7 +203,6 @@ run_rsync() {
         -p
         -l
         -D
-        --update
         --delete-after
         --delete-excluded
     )
@@ -202,7 +234,13 @@ cleanup_snapshots() {
     if [ "$DRY_RUN" = true ]; then
         return 0
     fi
-    ls -1 "$SNAPSHOT_DIR" \
+    if [ "${SNAPSHOT_CLEANUP:-true}" != true ]; then
+        log "WARNUNG: Snapshot-Ordner überschneidet sich mit einem anderen Job, alte Snapshots bleiben liegen."
+        return 0
+    fi
+    # Nur eigene Snapshots anfassen, nie fremde Ordner daneben
+    find "$SNAPSHOT_DIR" -mindepth 1 -maxdepth 1 -type d \
+        -name '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_[0-9][0-9]-[0-9][0-9]-[0-9][0-9]' -printf '%f\n' \
         | sort \
         | head -n -"$KEEP_SNAPSHOTS" \
         | while read -r SNAPSHOT; do
@@ -292,6 +330,30 @@ format_duration() {
         $((secs/3600)) \
         $(((secs%3600)/60)) \
         $((secs%60))
+}
+
+# Ein Ordner ohne eine einzige Datei ist fast immer ein nicht eingehängtes
+# Share - rsync --delete würde damit das Ziel leeren.
+require_files() {
+    if [ ! -e "$1" ]; then
+        fail "$2 nicht gefunden: $1"
+    fi
+    if [ -d "$1" ] && [ -z "$(find "$1/" ! -type d -print -quit)" ]; then
+        fail "$2 enthält keine Dateien: $1"
+    fi
+}
+
+# Ist die Platte nicht eingehängt, liegt der Pfad im RAM von Unraid
+# oder im Container selbst.
+require_disk() {
+    local path="$1"
+    while [ ! -e "$path" ]; do
+        path=$(dirname "$path")
+    done
+    case "$(stat -f -c %T "$path")" in
+        tmpfs|ramfs|rootfs|overlayfs)
+            fail "$2 liegt auf keiner Platte (nicht eingehängt?): $1" ;;
+    esac
 }
 
 prepare_backup() {

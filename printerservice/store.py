@@ -67,6 +67,7 @@ class Job(BaseModel):
     remote_enabled: bool = False
     remote_destination: str = ""
     remote_bwlimit: Optional[int] = None
+    remote_keep: int = 0  # nur die neuesten N Einträge hochladen, 0 = alles
     remote_cron: str = ""
 
     @field_validator("id")
@@ -88,22 +89,22 @@ class Job(BaseModel):
     @field_validator("source")
     @classmethod
     def _source(cls, v: str) -> str:
-        return _check_abs(v, "Quelle")
+        return _check_abs(v, "Original-Ordner")
 
     @field_validator("destination")
     @classmethod
     def _destination(cls, v: str) -> str:
-        v = _check_abs(v, "Ziel")
+        v = _check_abs(v, "Backup-Ordner")
         if not v:
-            raise ValueError("Ziel darf nicht leer sein")
+            raise ValueError("Der Backup-Ordner fehlt")
         if v.rstrip("/") in ("", "/mnt", "/mnt/user", "/mnt/backup", "/data"):
-            raise ValueError("Ziel darf kein Wurzelverzeichnis sein (rsync löscht dort mit --delete)")
+            raise ValueError("Der Backup-Ordner muss ein eigener Unterordner sein, z. B. /mnt/backup/fotos. Alles andere darin würde gelöscht")
         return v
 
     @field_validator("snapshot_dir")
     @classmethod
     def _snapshot(cls, v: str) -> str:
-        return _check_abs(v, "Snapshot-Ordner")
+        return _check_abs(v, "Ordner für ältere Versionen")
 
     @field_validator("local_cron", "remote_cron")
     @classmethod
@@ -119,20 +120,22 @@ class Job(BaseModel):
     def _consistency(self):
         if self.source:
             if not self.snapshot_dir:
-                raise ValueError("Für ein lokales Backup wird ein Snapshot-Ordner benötigt")
+                raise ValueError("Der Ordner für ältere Versionen fehlt (unter „Erweitert“)")
             if self.keep_snapshots < 1:
-                raise ValueError("Mindestens 1 Snapshot behalten")
+                raise ValueError("Mindestens 1 ältere Version behalten")
             src = self.source.rstrip("/") + "/"
             dst = self.destination.rstrip("/") + "/"
             if dst.startswith(src) or src.startswith(dst):
-                raise ValueError("Quelle und Ziel dürfen nicht ineinander liegen")
+                raise ValueError("Der Original-Ordner und der Backup-Ordner dürfen nicht ineinander liegen")
             snap = self.snapshot_dir.rstrip("/") + "/"
             if snap.startswith(dst):
-                raise ValueError("Snapshot-Ordner darf nicht im Ziel liegen (würde mitgespiegelt)")
+                raise ValueError("Der Ordner für ältere Versionen darf nicht im Backup-Ordner liegen")
         if self.local_cron and not self.source:
             raise ValueError("Zeitplan für lokales Backup gesetzt, aber keine Quelle angegeben")
         if self.remote_enabled and not self.remote_destination.strip():
-            raise ValueError("Remote-Backup aktiv, aber kein Remote-Ziel angegeben")
+            raise ValueError("Der Ordner auf der Storage Box fehlt")
+        if self.remote_keep < 0:
+            raise ValueError("Die Anzahl der Archive darf nicht negativ sein")
         if self.remote_cron and not self.remote_enabled:
             raise ValueError("Zeitplan für Remote-Backup gesetzt, aber Remote-Backup ist deaktiviert")
         return self
@@ -264,6 +267,21 @@ class AppConfig(BaseModel):
         return next((j for j in self.jobs if j.id == job_id), None)
 
 
+def snapshot_conflict(job: Job, jobs: list[Job]) -> Optional[str]:
+    """Nicht im Modell geprüft: eine bestehende config.json muss ladbar bleiben."""
+    if not job.has_local:
+        return None
+    snap = Path(os.path.normpath(job.snapshot_dir))
+    for other in jobs:
+        if other.id == job.id:
+            continue
+        if other.has_local and snap == Path(os.path.normpath(other.snapshot_dir)):
+            return f"„{job.name}“ nutzt denselben Ordner für ältere Versionen wie „{other.name}“"
+        if other.has_local and snap.is_relative_to(os.path.normpath(other.destination)):
+            return f"Der Ordner für ältere Versionen von „{job.name}“ liegt im Backup-Ordner von „{other.name}“ und würde dort gelöscht"
+    return None
+
+
 # ------------------------------------------------------- Laden/Speichern
 
 def load_config() -> AppConfig:
@@ -319,6 +337,8 @@ def generate_bash(config: AppConfig) -> None:
                 f"SNAPSHOT_DIR={q(job.snapshot_dir)}",
                 f"KEEP_SNAPSHOTS={int(job.keep_snapshots)}",
             ]
+            if snapshot_conflict(job, config.jobs):
+                lines.append("SNAPSHOT_CLEANUP=false")
         if job.excludes:
             lines.append("EXCLUDES=(")
             lines += [f"    {q(e)}" for e in job.excludes]
@@ -326,6 +346,7 @@ def generate_bash(config: AppConfig) -> None:
         lines.append(f"REMOTE_ENABLED={'true' if job.remote_enabled else 'false'}")
         if job.remote_enabled:
             lines.append(f"REMOTE_DESTINATION={q(job.remote_destination)}")
+            lines.append(f"REMOTE_KEEP={int(job.remote_keep)}")
             if job.remote_bwlimit is not None:
                 lines.append(f"REMOTE_BWLIMIT={int(job.remote_bwlimit)}")
 

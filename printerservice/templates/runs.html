@@ -1,33 +1,16 @@
 {% extends "base.html" %}
-{% from "_macros.html" import status_badge %}
-{% block title %}Verlauf · Backup Manager{% endblock %}
+{% from "_macros.html" import run_list %}
+{% block title %}Verlauf – Backup Manager{% endblock %}
 {% block content %}
 <div class="page-head">
   <h1>Verlauf</h1>
-  <form method="get" class="inline">
-    <select name="job" onchange="this.form.submit()" aria-label="Job filtern">
-      <option value="">Alle Jobs</option>
-      {% for j in jobs %}<option value="{{ j.id }}" {{ 'selected' if j.id == job_filter }}>{{ j.name }}</option>{% endfor %}
-    </select>
-  </form>
+  {% if jobs | length > 1 %}
+  <form method="get"><select name="job" onchange="this.form.submit()" aria-label="Nach Backup filtern">
+    <option value="">Alle Backups</option>
+    {% for j in jobs %}<option value="{{ j.id }}" {{ 'selected' if j.id == job_filter }}>{{ j.name }}</option>{% endfor %}
+  </select></form>
+  {% endif %}
 </div>
-<section class="card flush">
-  {% if runs %}
-  <table class="list">
-    <thead><tr><th>Status</th><th>Job</th><th>Art</th><th>Start</th><th>Dauer</th><th>Auslöser</th></tr></thead>
-    <tbody>
-    {% for r in runs %}
-      <tr class="clickable" onclick="location.href='/runs/{{ r.id }}'">
-        <td data-label="Status">{{ status_badge(r) }}</td>
-        <td data-label="Job">{{ job_names.get(r.job_id, r.job_id) }}</td>
-        <td data-label="Art">{{ MODE_LABEL[r.mode] }}{% if r.dry_run %} · <span class="muted">Dry-Run</span>{% endif %}</td>
-        <td data-label="Start">{{ r.started | dt }}</td>
-        <td data-label="Dauer">{{ duration(r) }}</td>
-        <td data-label="Auslöser" class="muted">{{ r.trigger }}</td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  {% else %}<p class="muted pad">Noch keine Läufe.</p>{% endif %}
-</section>
+{% if runs %}<div class="sheet">{{ run_list(runs, job_names) }}</div>
+{% else %}<p class="soft">Hier erscheint jeder Lauf, sobald ein Backup gestartet wurde. <a href="/">Zu den Backups</a></p>{% endif %}
 {% endblock %}

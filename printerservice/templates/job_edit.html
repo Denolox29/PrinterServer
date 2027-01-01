@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% from "_macros.html" import cron_field, error_list, path_field %}
+{% set title = (values.name ~ ' bearbeiten') if original_id else 'Neues Backup' %}
+{% block title %}{{ title }} – Backup Manager{% endblock %}
+{% block content %}
+<a class="back" href="{{ '/jobs/' ~ original_id if original_id else '/' }}">{{ 'Zurück' if original_id else 'Alle Backups' }}</a>
+<h1>{{ title }}</h1>
+{{ error_list(errors) }}
+
+<form method="post" action="/jobs/save" class="form" id="job-form" data-kind="{{ values.kind }}" {{ 'data-new' if not original_id }}>
+  <input type="hidden" name="original_id" value="{{ original_id }}">
+
+  <section>
+    <h2>Was möchtest du sichern?</h2>
+    <label class="field"><span>Name</span>
+      <input type="text" name="name" value="{{ values.name }}" required placeholder="z. B. Familienfotos"></label>
+    <div class="choices" role="radiogroup" aria-label="Art des Backups">
+      <label><input type="radio" name="kind" value="local" {{ 'checked' if values.kind == 'local' }}>
+        <span><strong>Ordner vom Server</strong>Wird auf die Backup-Platte kopiert, auf Wunsch auch in die Storage Box.</span></label>
+      <label><input type="radio" name="kind" value="remote" {{ 'checked' if values.kind == 'remote' }}>
+        <span><strong>Ordner, der schon ein Backup ist</strong>Wird nur in die Storage Box hochgeladen, zum Beispiel Datenbank-Sicherungen.</span></label>
+    </div>
+    <div data-for="local">{{ path_field('source', values.source, 'Dieser Ordner wird gesichert', start='/mnt/user', placeholder='/mnt/user/Fotos/') }}</div>
+  </section>
+
+  <section>
+    <h2 data-for="local">Wohin soll die Kopie?</h2>
+    {{ path_field('destination', values.destination, '<span data-for="local">Ordner auf der Backup-Platte</span><span data-for="remote">Dieser Ordner wird hochgeladen</span>', start='/mnt/backup', suggest='/mnt/backup/{id}_backup/daten') }}
+    <p class="hint" data-for="local">Nimm einen eigenen Ordner nur für dieses Backup. Dateien, die es im Original nicht gibt, werden dort gelöscht.</p>
+    <div data-for="local">{{ cron_field('local_cron', values.local_cron, 'Wann?') }}</div>
+  </section>
+
+  <section>
+    <h2 data-for="local">Zusätzlich außer Haus sichern?</h2>
+    <h2 data-for="remote">Wohin in der Storage Box?</h2>
+    <label class="switch" data-for="local"><input type="checkbox" name="remote_enabled" {{ 'checked' if values.remote_enabled }}>
+      <span>Kopie auch in die Storage Box hochladen</span></label>
+    <div id="remote-fields">
+      {% if not settings.remote_host %}<div class="note warn">Die Storage Box ist noch nicht eingerichtet. Trage die Zugangsdaten in den <a href="/settings">Einstellungen</a> ein, bevor das Backup läuft.</div>{% endif %}
+      {{ path_field('remote_destination', values.remote_destination, 'Ordner in der Storage Box', suggest='/home/{id}_backup') }}
+      <label class="field"><span>Was wird hochgeladen?</span>
+        <select name="remote_keep">
+          {% for n, text in [(0, 'Alles im Ordner'), (1, 'Nur das neueste Archiv'), (2, 'Nur die 2 neuesten Archive'), (3, 'Nur die 3 neuesten Archive'), (5, 'Nur die 5 neuesten Archive'), (10, 'Nur die 10 neuesten Archive')] %}<option value="{{ n }}" {{ 'selected' if values.remote_keep | int == n }}>{{ text }}</option>{% endfor %}
+        </select>
+        <small class="hint">„Nur die neuesten“ passt für Ordner, in denen jedes Mal ein neues Archiv dazukommt, zum Beispiel vom Unraid-USB-Stick. Alles andere wird in der Storage Box gelöscht, auf dem Server bleibt es.</small></label>
+      {{ cron_field('remote_cron', values.remote_cron, 'Wann hochladen?') }}
+    </div>
+  </section>
+
+  <details {{ 'open' if errors }}>
+    <summary>Erweitert</summary>
+    <label class="switch"><input type="checkbox" name="enabled" {{ 'checked' if values.enabled }}><span>Automatisch nach Zeitplan sichern</span></label>
+    <div data-for="local">
+      <label class="field"><span>Ausnahmen</span>
+        <textarea name="excludes" rows="3" class="mono" placeholder="**/*Trash*/" spellcheck="false">{{ values.excludes }}</textarea>
+        <small class="hint">Was nicht mitkopiert werden soll, ein rsync-Muster pro Zeile.</small></label>
+      <label class="field short"><span>So viele ältere Versionen behalten</span>
+        <input type="number" min="1" max="365" name="keep_snapshots" value="{{ values.keep_snapshots }}"></label>
+      {{ path_field('snapshot_dir', values.snapshot_dir, 'Ordner für ältere Versionen', start='/mnt/backup', suggest='/mnt/backup/{id}_backup/snapshots', hint='Muss auf derselben Platte liegen wie die Kopie und darf nur zu diesem Backup gehören.') }}
+      <p class="hint">Endet der Original-Ordner mit /, wird sein Inhalt kopiert, sonst der Ordner selbst.</p>
+    </div>
+    <label class="field short"><span>Upload begrenzen (KB/s)</span>
+      <input type="number" min="0" name="remote_bwlimit" value="{{ values.remote_bwlimit }}" placeholder="{{ settings.remote_bwlimit }}">
+      <small class="hint">Leer = Wert aus den Einstellungen, 0 = unbegrenzt.</small></label>
+    <label class="field short"><span>Kennung</span>
+      <input type="text" name="id" value="{{ values.id }}" class="mono" data-suggest="{id}">
+      <small class="hint">Für Dateinamen: Kleinbuchstaben, Ziffern und _.</small></label>
+  </details>
+
+  <div class="row">
+    <button class="btn primary" type="submit">{{ 'Änderungen speichern' if original_id else 'Backup anlegen' }}</button>
+    <a class="btn quiet" href="{{ '/jobs/' ~ original_id if original_id else '/' }}">Abbrechen</a>
+  </div>
+</form>
+
+{% if original_id %}
+<form method="post" action="/jobs/{{ original_id }}/delete" class="danger" data-confirm="Dieses Backup wirklich löschen? Bereits gesicherte Dateien bleiben erhalten.">
+  <button class="btn bad" type="submit">Backup löschen</button>
+  <small class="hint">Entfernt nur die Einrichtung. Gesicherte Dateien bleiben erhalten.</small>
+</form>
+{% endif %}
+
+<dialog id="browser" aria-label="Ordner auswählen">
+  <form method="dialog">
+    <header><strong>Ordner auswählen</strong><span class="mono" data-browser-path></span></header>
+    <ul data-browser-list></ul>
+    <footer class="row">
+      <button class="btn primary" value="ok" data-browser-choose>Diesen Ordner nehmen</button>
+      <button class="btn quiet" value="cancel">Abbrechen</button>
+    </footer>
+  </form>
+</dialog>
+{% endblock %}
