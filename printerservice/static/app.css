@@ -198,11 +198,12 @@ dialog { width: min(34rem, calc(100vw - 2rem)); padding: 0; border: 0; border-ra
 dialog::backdrop { background: rgb(21 24 51 / .55); }
 dialog header, dialog footer { padding: 1rem 1.25rem; }
 dialog header strong { display: block; }
-dialog ul { list-style: none; margin: 0; padding: .25rem .5rem; height: 45vh; overflow-y: auto; border: solid var(--line); border-width: 1px 0; }
+dialog ul { list-style: none; margin: 0; padding: .25rem .5rem; height: 40vh; overflow-y: auto; border: solid var(--line); border-width: 1px 0; }
 dialog li { padding: 0 .25rem; }
 dialog li.soft { padding: .6rem .75rem; }
 dialog li button { width: 100%; padding: .55rem .5rem; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 dialog li button:hover { background: var(--ground); }
+.new-folder { padding: 1rem 1.25rem 0; }
 dialog li .up { color: var(--soft); }
 
 /* Protokoll */

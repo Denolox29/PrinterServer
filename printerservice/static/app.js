@@ -117,12 +117,15 @@ document.querySelectorAll("[data-cron-field]").forEach(field => {
   if (!dialog) return;
   const list = dialog.querySelector("[data-browser-list]");
   const label = dialog.querySelector("[data-browser-path]");
+  const create = dialog.querySelector("[data-browser-new]");
+  const [newName, newButton, newError] = ["input", "button", "small"].map(tag => create.querySelector(tag));
   let input, current;
 
   const load = path =>
     fetch("/api/dirs?path=" + encodeURIComponent(path)).then(r => r.json()).then(d => {
       current = d.path;
       label.textContent = d.path;
+      newName.value = newError.textContent = "";
       list.innerHTML = "";
       const add = (text, path, cls) => {
         const li = document.createElement("li");
@@ -142,9 +145,19 @@ document.querySelectorAll("[data-cron-field]").forEach(field => {
 
   document.querySelectorAll("[data-browse]").forEach(btn => btn.addEventListener("click", () => {
     input = btn.closest(".path").querySelector("input");
+    create.hidden = input.name === "source"; // Freigaben sind nur lesend eingebunden
     load(input.value.trim().replace(/\/+$/, "") || btn.dataset.browse);
     dialog.showModal();
   }));
+
+  newButton.addEventListener("click", () =>
+    fetch("/api/dirs", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: current, name: newName.value })
+    }).then(r => r.json()).then(d => { if (d.error) newError.textContent = d.error; else load(d.path); }));
+  newName.addEventListener("keydown", e => {
+    if (e.key === "Enter") { e.preventDefault(); newButton.click(); } // sonst schließt Enter den Dialog
+  });
 
   dialog.querySelector("[data-browser-choose]").addEventListener("click", () => {
     // "/" am Ende = Inhalt des Ordners kopieren

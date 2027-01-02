@@ -166,6 +166,17 @@ class Schedule(unittest.TestCase):
         }.items():
             self.assertEqual(web._describe_cron(expr), text)
 
+    def test_mbit(self):
+        self.assertEqual(web._to_mbit(5000), "41")
+        self.assertEqual(web._from_mbit("40"), 4883)
+        self.assertEqual(web._from_mbit("2,5"), 305)
+        self.assertEqual((web._from_mbit("0"), web._from_mbit(""), web._from_mbit("0.001")), (0, None, 1))
+        for kib in (0, 1, 5, 100, 4883, 12207):  # erneutes Speichern ändert die Anzeige nicht
+            shown = web._to_mbit(kib)
+            self.assertEqual(web._to_mbit(web._from_mbit(shown)), shown)
+        for bad in ("-1", "abc", "nan", "inf"):
+            self.assertRaises(ValueError, web._from_mbit, bad)
+
     def test_second_step_only_after_success(self):
         store.ensure_initialized()
         runner.init_db()

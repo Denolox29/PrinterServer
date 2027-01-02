@@ -26,7 +26,7 @@
   <section>
     <h2 data-for="local">Wohin soll die Kopie?</h2>
     {{ path_field('destination', values.destination, '<span data-for="local">Ordner auf der Backup-Platte</span><span data-for="remote">Dieser Ordner wird hochgeladen</span>', start='/mnt/backup', suggest='/mnt/backup/{id}_backup/daten') }}
-    <p class="hint" data-for="local">Nimm einen eigenen Ordner nur für dieses Backup. Dateien, die es im Original nicht gibt, werden dort gelöscht.</p>
+    <p class="hint" data-for="local">Gibt es den Ordner noch nicht, wird er beim ersten Lauf angelegt. Nimm einen eigenen Ordner nur für dieses Backup. Dateien, die es im Original nicht gibt, werden dort gelöscht.</p>
     <div data-for="local">{{ cron_field('local_cron', values.local_cron, 'Wann?') }}</div>
   </section>
 
@@ -59,8 +59,8 @@
       {{ path_field('snapshot_dir', values.snapshot_dir, 'Ordner für ältere Versionen', start='/mnt/backup', suggest='/mnt/backup/{id}_backup/snapshots', hint='Muss auf derselben Platte liegen wie die Kopie und darf nur zu diesem Backup gehören.') }}
       <p class="hint">Endet der Original-Ordner mit /, wird sein Inhalt kopiert, sonst der Ordner selbst.</p>
     </div>
-    <label class="field short"><span>Upload begrenzen (KB/s)</span>
-      <input type="number" min="0" name="remote_bwlimit" value="{{ values.remote_bwlimit }}" placeholder="{{ settings.remote_bwlimit }}">
+    <label class="field short"><span>Upload begrenzen (Mbit/s)</span>
+      <input type="number" min="0" step="any" name="remote_mbit" value="{{ values.remote_mbit }}" placeholder="{{ settings.remote_bwlimit | mbit }}">
       <small class="hint">Leer = Wert aus den Einstellungen, 0 = unbegrenzt.</small></label>
     <label class="field short"><span>Kennung</span>
       <input type="text" name="id" value="{{ values.id }}" class="mono" data-suggest="{id}">
@@ -84,6 +84,13 @@
   <form method="dialog">
     <header><strong>Ordner auswählen</strong><span class="mono" data-browser-path></span></header>
     <ul data-browser-list></ul>
+    <div class="new-folder" data-browser-new>
+      <div class="path">
+        <input type="text" aria-label="Name des neuen Ordners" placeholder="Name für neuen Ordner" autocomplete="off">
+        <button type="button" class="btn quiet">Ordner anlegen</button>
+      </div>
+      <small class="hint bad" role="alert"></small>
+    </div>
     <footer class="row">
       <button class="btn primary" value="ok" data-browser-choose>Diesen Ordner nehmen</button>
       <button class="btn quiet" value="cancel">Abbrechen</button>

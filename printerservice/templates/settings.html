@@ -19,7 +19,7 @@
   <details {{ 'open' if errors }}>
     <summary>Erweitert</summary>
     <label class="field short"><span>Port der Storage Box</span><input type="number" name="remote_port" value="{{ s.remote_port }}"></label>
-    <label class="field short"><span>Upload begrenzen (KB/s)</span><input type="number" min="0" name="remote_bwlimit" value="{{ s.remote_bwlimit }}"><small class="hint">0 = unbegrenzt. Gilt, wenn ein Backup nichts anderes festlegt.</small></label>
+    <label class="field short"><span>Upload begrenzen (Mbit/s)</span><input type="number" min="0" step="any" name="remote_mbit" value="{{ mbit }}"><small class="hint">0 = unbegrenzt. Gilt, wenn ein Backup nichts anderes festlegt.</small></label>
     <label class="field short"><span>Protokolle behalten (Tage)</span><input type="number" min="1" name="log_retention_days" value="{{ s.log_retention_days }}"></label>
     <label class="field short"><span>Wartezeit, falls das Backup noch läuft (Sekunden)</span><input type="number" min="0" name="lock_wait" value="{{ s.lock_wait }}"><small class="hint">Danach gilt der neue Lauf als fehlgeschlagen.</small></label>
   </details>

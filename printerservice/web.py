@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi import APIRouter, Body, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
@@ -72,6 +72,28 @@ def _describe_cron(expr: str) -> str:
     return "Nach eigenem Zeitplan"
 
 
+# Gespeichert wird in KiB/s (rsync --bwlimit), angezeigt in Mbit/s
+def _to_mbit(kib: int | None) -> str:
+    if kib is None:
+        return ""
+    mbit = kib * 1024 * 8 / 1_000_000
+    return f"{round(mbit, 1 if mbit >= 1 else 2):g}"
+
+
+def _from_mbit(text: str) -> int | None:
+    text = text.strip().replace(",", ".")
+    if not text:
+        return None
+    try:
+        mbit = float(text)
+    except ValueError:
+        mbit = -1
+    if not 0 <= mbit <= 100_000:
+        raise ValueError("Upload-Begrenzung: Gib eine Zahl in Mbit/s ein, z. B. 40 (0 = unbegrenzt)")
+    # Aufrunden auf 1, sonst würde ein sehr kleiner Wert zu "unbegrenzt"
+    return max(1, round(mbit * 1_000_000 / 8 / 1024)) if mbit else 0
+
+
 # Meldung aus dem Backup-Skript -> was man tun kann
 HELP = {
     "enthält keine Dateien": "Zum Schutz wurde nichts gelöscht. Prüfe, ob das Share eingehängt ist und der Ordner stimmt.",
@@ -127,6 +149,7 @@ def _headline(views: list[dict]) -> tuple[str, str]:
 
 templates.env.filters["dt"] = _fmt_dt
 templates.env.filters["cron"] = _describe_cron
+templates.env.filters["mbit"] = _to_mbit
 templates.env.globals["run_status"] = runner.run_status
 templates.env.globals["duration"] = _duration
 templates.env.globals["STEP_LABEL"] = STEP_LABEL
@@ -190,13 +213,13 @@ def _job_form_values(job: store.Job | None) -> dict:
         return {
             "kind": "local", "id": "", "name": "", "enabled": True, "source": "", "destination": "",
             "snapshot_dir": "", "keep_snapshots": 4, "excludes": "", "local_cron": "0 1 * * *",
-            "remote_enabled": False, "remote_destination": "", "remote_bwlimit": "", "remote_keep": 0,
+            "remote_enabled": False, "remote_destination": "", "remote_mbit": "", "remote_keep": 0,
             "remote_cron": "0 3 * * *",
         }
     values = job.model_dump()
     values["kind"] = "local" if job.has_local else "remote"
     values["excludes"] = "\n".join(job.excludes)
-    values["remote_bwlimit"] = "" if job.remote_bwlimit is None else job.remote_bwlimit
+    values["remote_mbit"] = _to_mbit(job.remote_bwlimit)
     return values
 
 
@@ -241,7 +264,7 @@ async def job_save(request: Request):
         "local_cron": str(form.get("local_cron", "")),
         "remote_enabled": form.get("remote_enabled") == "on",
         "remote_destination": str(form.get("remote_destination", "")).strip(),
-        "remote_bwlimit": str(form.get("remote_bwlimit", "")).strip(),
+        "remote_mbit": str(form.get("remote_mbit", "")).strip(),
         "remote_keep": str(form.get("remote_keep", "0")).strip() or "0",
         "remote_cron": str(form.get("remote_cron", "")),
     }
@@ -259,7 +282,7 @@ async def job_save(request: Request):
         job = store.Job(**{
             **values,
             "excludes": values["excludes"].splitlines(),
-            "remote_bwlimit": values["remote_bwlimit"] or None,
+            "remote_bwlimit": _from_mbit(values["remote_mbit"]),
         })
         if job.id != original_id and config.job(job.id):
             raise ValueError(f"Es gibt bereits ein Backup mit der Kennung '{job.id}'")
@@ -364,7 +387,7 @@ def settings(request: Request):
     config = store.load_config()
     keys = sorted(p.name for p in store.SSH_DIR.iterdir() if p.is_file() and p.name != "known_hosts") \
         if store.SSH_DIR.exists() else []
-    return _render(request, "settings.html", s=config.settings, errors=[], ssh_keys=keys,
+    return _render(request, "settings.html", s=config.settings, mbit=_to_mbit(config.settings.remote_bwlimit), errors=[], ssh_keys=keys,
                    key_exists=Path(config.settings.remote_key).is_file(), ssh_dir=store.SSH_DIR)
 
 
@@ -373,10 +396,15 @@ async def settings_save(request: Request):
     form = await request.form()
     config = store.load_config()
     try:
-        config.settings = store.Settings(**{k: str(v).strip() for k, v in form.items()})
+        values = {k: str(v).strip() for k, v in form.items()}
+        limit = _from_mbit(values.pop("remote_mbit", ""))
+        if limit is not None:
+            values["remote_bwlimit"] = limit
+        config.settings = store.Settings(**values)
         store.save_config(config)
-    except ValidationError as error:
-        return _render(request, "settings.html", s=form, errors=_errors(error), ssh_keys=[],
+    except ValueError as error:  # schließt ValidationError ein
+        errors = _errors(error) if isinstance(error, ValidationError) else [str(error)]
+        return _render(request, "settings.html", s=form, mbit=form.get("remote_mbit", ""), errors=errors, ssh_keys=[],
                        key_exists=False, ssh_dir=store.SSH_DIR)
     return _redirect("/settings", msg="Einstellungen gespeichert.")
 
@@ -394,6 +422,23 @@ def api_dirs(path: str = "/mnt"):
         return JSONResponse({"path": str(target), "parent": None, "dirs": [], "error": str(error)})
     parent = str(target.parent) if str(target) not in BROWSE_ROOTS else None
     return {"path": str(target), "parent": parent, "dirs": dirs[:500]}
+
+
+@router.post("/api/dirs")
+def api_dirs_create(path: str = Body(...), name: str = Body(...)):
+    name = name.strip()
+    if not name or "/" in name or "\0" in name or name.startswith("."):
+        return JSONResponse({"error": "Der Name darf nicht leer sein, kein / enthalten und nicht mit einem Punkt beginnen"}, 422)
+    parent = Path(path).resolve()
+    if not any(parent == Path(r) or Path(r) in parent.parents for r in BROWSE_ROOTS):
+        return JSONResponse({"error": "Hier kann kein Ordner angelegt werden"}, 422)
+    try:
+        (parent / name).mkdir()
+    except FileExistsError:
+        return JSONResponse({"error": "Diesen Ordner gibt es schon"}, 422)
+    except OSError as error:
+        return JSONResponse({"error": f"Ordner konnte nicht angelegt werden: {error.strerror}"}, 422)
+    return {"path": str(parent / name)}
 
 
 @router.get("/api/cron")
